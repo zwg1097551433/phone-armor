@@ -58,17 +58,25 @@ export DSH_NODE="$N"
 
 # ---------------------------------------------------------------- 2. bootstrap
 step 2 "自举脚本"
-if ! "$N" -e '
-  const [u, o] = process.argv.slice(1);
-  fetch(u).then(async (r) => {
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const b = Buffer.from(await r.arrayBuffer());
-    if (!b.length) throw new Error("empty");
-    require("fs").writeFileSync(o, b);
-  }).catch((e) => { console.error(e.message); process.exit(1); });
-' "https://raw.githubusercontent.com/$OWNER/$REPO/$BRANCH/bootstrap.sh" bootstrap.sh 2>>"$LOG"; then
-  bad "下载失败"
-  info "换源重试：ARMOR_MIRROR=https://cdn.jsdelivr.net/gh/$OWNER/$REPO@$BRANCH sh deploy.sh"
+# 镜像优先：ARMOR_MIRROR 可以指向 jsDelivr / ghproxy / 任意自建反代
+MIRROR="${ARMOR_MIRROR:-https://raw.githubusercontent.com/$OWNER/$REPO/$BRANCH}"
+DL_OK=0
+for base in "$MIRROR" "https://raw.githubusercontent.com/$OWNER/$REPO/$BRANCH" "https://cdn.jsdelivr.net/gh/$OWNER/$REPO@$BRANCH"; do
+  if "$N" -e '
+    const [u, o] = process.argv.slice(1);
+    fetch(u).then(async (r) => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const b = Buffer.from(await r.arrayBuffer());
+      if (!b.length) throw new Error("empty");
+      require("fs").writeFileSync(o, b);
+    }).catch((e) => { console.error(e.message); process.exit(1); });
+  ' "$base/bootstrap.sh" bootstrap.sh 2>>"$LOG"; then
+    DL_OK=1; info "取自 $base"; break
+  fi
+done
+if [ "$DL_OK" != 1 ]; then
+  bad "下载失败（三源都不通）"
+  info "手动指定镜像：ARMOR_MIRROR=https://cdn.jsdelivr.net/gh/$OWNER/$REPO@$BRANCH sh deploy.sh"
   exit 1
 fi
 ok "$(wc -c < bootstrap.sh) 字节"
